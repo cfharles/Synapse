@@ -1,59 +1,36 @@
-# Architecture
+# How Synapse works
 
-One rule explains the whole design: **the files are the product; the code is a librarian that maintains them.** Everything is plain markdown in a git repo, readable and editable by hand, by Obsidian, or by any other tool. Synapse never holds state the vault doesn't.
+The web app and CLI use the same Node.js modules and a directory of Markdown files. Each vault has its own Git history. Obsidian can open the same folder.
 
-## Data flow
+## From capture to confirmation
 
-```
-your message
-    │
-    ▼
-capture ──────────────► archive/capture.log        (verbatim, before anything)
-    │
-    ▼
-llm.js ── one Claude call: split, classify, clean, propose links
-    │           ▲
-    │           └── reads memory/agent-rules.md (guardrails + learned patterns)
-    ▼
-clarify loop ── questions come back to you; answers re-classify (max 2 rounds)
-    │
-    ▼
-route:
-  thought ──► thoughts/YYYY-MM-DD-slug.md   raw + cleaned + earned links
-  task ─────► tasks.md via tasks.js         scored, ranked, deadline → calendar
-  event ────► Google Calendar via gcal.js   conflict-checked, ask-don't-guess
-  note ─────► notes/topic.md                merged, not duplicated
-  unresolved► inbox.md                      parked, never guessed, never dropped
-    │
-    ▼
-git commit (one per message) ──► "undo" = git revert
-    │
-    ▼
-one-line confirmation
-```
+1. `src/server.js` accepts a capture on loopback. `src/index.js` accepts the same input from the terminal. Both call `processMessage` in `src/pipeline.js`.
+2. `src/vault.js` creates a checkpoint for existing edits and appends the original message to `archive/capture.log` before classification.
+3. `src/llm.js` splits and classifies the capture. In GPT mode it sends one request to the OpenAI Responses API per round and validates the [structured response](https://developers.openai.com/api/docs/guides/structured-outputs) before filing. Without a key, local rules process each nonempty line.
+4. Missing details or low confidence trigger a question. The default threshold is 0.8 with up to two clarification rounds. A canceled or failed classification goes to `inbox.md`. The server allows one active capture and keeps questions available across page reloads for 15 minutes. A server restart clears the in-memory session.
+5. The pipeline files each item, checks calendar conflicts, and asks before each Google write. Local changes are committed together and the app reports what happened.
 
-## Modules
+| Item | Storage and behavior |
+| --- | --- |
+| Thought | `thoughts/` holds dated notes with the original excerpt, cleaned text, tags and links. |
+| Note | `notes/` holds topics and hub notes. New facts append to a topic. |
+| Task | `src/tasks.js` ranks open entries in `tasks.md` by due date, priority and age. Waiting tasks have their own section. Completing a task in Synapse moves it to `archive/done-tasks.md`. |
+| Event | `src/gcal.js` reads local bookings from `calendar-mirror.md` and optionally reads Google Calendar. Open task deadlines appear as all-day entries. The agenda covers today and six more days in the server’s time zone. |
+| Correction | `memory/corrections.log` records corrections and clarification answers. `node src/index.js review` adds patterns to `memory/agent-rules.md` and archives processed entries. |
 
-**pipeline.js** is the spine; read it first. It owns the 7-step contract and calls everything else. No module below it knows about the others.
+`src/library.js` reads Markdown to build the library, graph and inbox. `src/memory.js` produces the daily brief and finds tags or links that recur across thoughts. Direct task edits, inbox resolution, search and the daily brief use these local records. The brief may also read Google Calendar.
 
-**llm.js** makes exactly one API call per message (plus one per clarify round). The system prompt embeds `agent-rules.md` in full, so editing that file changes behavior without touching code. `SYNAPSE_MOCK=1` swaps in a deterministic heuristic so tests run offline.
+## Data boundaries
 
-**tasks.js** owns `tasks.md`. Score = urgency (due-date proximity: overdue +100 → within-week +15) + importance (⏫ +40, 🔽 −20) − age decay (>30 days without deadline −10). Rendering regroups into Top 5 / This week / Later / Waiting on every write. The file stays hand-editable; parse → score → re-render is idempotent.
+- **Local mode** uses predictable prefixes and time expressions. It keeps captures on this machine and uses the local agenda.
+- **GPT mode** starts when the server finds a configured `OPENAI_API_KEY`. It sends the capture, clarification answers, vault rules, note names and hub flags to OpenAI with `store: false`. Running review also sends the correction log and recurring themes. Choose a compatible model with `OPENAI_MODEL`. Requests can incur API charges.
+- **Google Calendar** requires GPT mode, OAuth credentials and a saved token. Synapse reads events to display the agenda and check conflicts. It sends booking details only after confirmation. See [Google Calendar setup](gcal-setup.md).
+- **Tests and demo** use temporary vaults. `SYNAPSE_MOCK=1` forces the local parser and a file-backed test calendar in the selected vault. Run `npm run demo` to keep sample data separate from personal files.
 
-**gcal.js** is the only network integration. Plain-fetch OAuth (loopback redirect), token auto-refresh, `calendar.events` scope only. Timed events get conflict checks; task deadlines become all-day events. A file-backed mock mirrors the interface for tests.
+The HTTP server binds to `127.0.0.1` and checks host and origin. It has no user authentication. Keep the server local and credentials out of the vault.
 
-**vault.js** is the only module that touches vault files for thoughts/notes/inbox, plus git (init, commit-per-action, revert-based undo). Guardrail enforcement lives here: capture-before-processing, raw-preserved-alongside-cleaned.
+## Undo and recovery
 
-**config.js / init.js** — defaults (model, thresholds, vault path) overridable via `synapse.config.json` or `SYNAPSE_VAULT`; init copies the template to a private vault with its own git history.
+Synapse can revert the latest eligible local commit. It checks the commit ID and working state, preserves independent edits during a question, and disables undo when concurrent changes are mixed. Git history can still contain reverted text. **Undo does not cancel Google events or invitations.** Change those in Google Calendar.
 
-## Design decisions and why
-
-- **Ask-don't-guess is enforced in two places.** The LLM is instructed to emit a `question` for missing fields, and the pipeline *also* refuses to book an event without date+time even if the LLM misbehaves. Guardrails you care about get code enforcement, not just prompt enforcement.
-- **Confidence threshold starts high (0.8).** Early on the agent asks more; as `agent-rules.md` accumulates learned patterns, lower it in `synapse.config.json`.
-- **Links are scarce by design** (max 4, each with a stored reason). An over-linked graph is as useless as no graph. Clusters form through hub notes, not pairwise linking.
-- **tasks.md over a database.** Obsidian renders it, humans edit it, git diffs it. The ranking engine treats it as source of truth and survives any manual edit.
-- **Zero npm dependencies.** Less to audit, nothing to break on install, clones run instantly. The cost (hand-rolled OAuth, emoji parsing) was one file each.
-
-## What's next (see docs/plan.md §3)
-
-Phase 4: web UI (chat box + thoughts/graph/tasks/agenda tabs). Phase 5: memory loop (corrections log → weekly self-review rewrites agent-rules.md). Phase 6: packaging, daemon mode, phone capture.
+Run `npm test` to exercise the parser, vault, task lifecycle, calendar, review and loopback API with isolated fixtures.

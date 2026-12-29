@@ -3,7 +3,7 @@ import path from "node:path";
 
 const DEFAULTS = {
   vaultPath: "./my-vault",
-  model: "claude-sonnet-5",
+  model: "gpt-6.3-astra",
   confidenceThreshold: 0.8, // start high: ask often, guess never
   maxLinks: 4,
   maxClarifyRounds: 2,
@@ -29,6 +29,12 @@ export function loadConfig(repoRoot = process.cwd()) {
     fileCfg = JSON.parse(fs.readFileSync(p, "utf8"));
   }
   const cfg = { ...DEFAULTS, ...fileCfg, repoRoot };
+  cfg.model = process.env.OPENAI_MODEL?.trim() || cfg.model;
+  // Ignore old Claude model IDs during an upgrade. Only a model ID may
+  // be shown to the browser, even if a key was pasted into the wrong field.
+  if (typeof cfg.model !== "string" || !/^gpt-[a-zA-Z0-9._-]+$/.test(cfg.model)) {
+    cfg.model = DEFAULTS.model;
+  }
   cfg.vaultPath = path.resolve(repoRoot, process.env.SYNAPSE_VAULT || cfg.vaultPath);
   return cfg;
 }

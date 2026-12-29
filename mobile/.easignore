@@ -1,0 +1,14 @@
+# For a standalone mobile checkout. Keep in sync with the Git root's .easignore.
+*
+!/app.json
+!/eas.json
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/index.ts
+!/App.tsx
+!/assets
+!/assets/*.png
+!/src
+!/src/*.ts
+!/src/*.tsx

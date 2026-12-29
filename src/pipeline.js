@@ -1,173 +1,176 @@
-import { classify } from "./llm.js";
-import { getCalendar } from "./gcal.js";
+import { classify, modelStatus } from "./llm.js";
+import { getCalendar, eventRange } from "./gcal.js";
 import { addTask } from "./tasks.js";
 import { logCorrection, logClarification } from "./memory.js";
 
-/**
- * The pipeline: capture → split/classify → clarify → clean → route → confirm.
- * io = { ask: async (question) => answer, say: (line) => void }
- */
-export async function processMessage(message, { vault, cfg, io }) {
-  const calendar = getCalendar(cfg, vault);
-  // 1. Capture verbatim before anything else (guardrail #2).
+/** io.ask returns an answer or null when the user chooses the inbox. */
+export async function processMessage(message, { vault, cfg, io, mode = "Auto" }) {
   vault.capture(message);
-
   const rules = vault.readRules();
   const vaultIndex = vault.index();
-
-  // 2-4. Classify; clarify in rounds while questions remain.
   const qa = [];
-  let result = await classify({ message, rules, vaultIndex, cfg, qa });
-  for (let round = 0; round < cfg.maxClarifyRounds; round++) {
-    const pending = (result.items || []).filter(
-      (it) => it.question || it.confidence < cfg.confidenceThreshold
-    );
-    if (pending.length === 0) break;
-    for (const it of pending) {
-      const q = it.question || `Is this a ${it.type}? "${it.raw}"`;
-      const a = await io.ask(q);
-      qa.push({ q, a });
-    }
-    result = await classify({ message, rules, vaultIndex, cfg, qa });
+  const ask = (question) => vault.guard(() => io.ask(question));
+  const classifyMessage = () => classify({ message, mode, rules, vaultIndex, cfg, qa });
+
+  function finish(summary, lines) {
+    vault.commit(`synapse: ${summary}`);
+    for (const line of lines) io.say(line);
+    return lines;
   }
 
-  // Clarification answers are learning signal: log them for the self-review.
-  for (const x of qa) logClarification(vault, x);
+  let items;
+  for (let round = 0; ; round++) {
+    try {
+      const request = modelStatus(cfg).mode === "openai" ? vault.guard(classifyMessage) : classifyMessage();
+      ({ items } = await request);
+      if (!items?.length) throw new Error("Missing classification.");
+    } catch (error) {
+      vault.appendInbox("Filing failed", message);
+      const reason = error.publicMessage || "Couldn’t organize this capture.";
+      return finish("saved a capture to inbox", [`${reason} Saved the original to your inbox.`]);
+    }
+    const pending = items.filter((item) => needsAnswer(item, cfg));
+    if (!pending.length || round >= (cfg.maxClarifyRounds ?? 2)) break;
+    for (const item of pending) {
+      const q = item.question || `How should I file “${short(item.raw)}”?`;
+      const a = await ask(q);
+      if (!a?.trim()) {
+        vault.appendInbox("Needs clarification", message);
+        return finish("saved a capture to inbox", ["Saved to your inbox for later."]);
+      }
+      qa.push({ q, a });
+      logClarification(vault, { q, a });
+    }
+  }
 
-  // 5-6. Route each item.
+  const calendar = getCalendar(cfg, vault);
   const confirmations = [];
-  for (const it of result.items || []) {
-    // Still unresolved after clarification → inbox, never guessed, never dropped.
-    if (it.question || it.type === "unclear" || it.confidence < cfg.confidenceThreshold) {
-      vault.appendInbox("UNRESOLVED", it.raw);
-      confirmations.push(`→ Couldn't resolve, parked in inbox: "${trunc(it.raw)}"`);
+  for (const item of items) {
+    if (needsAnswer(item, cfg)) {
+      vault.appendInbox("Needs clarification", item.raw);
+      confirmations.push(`Saved “${short(item.raw)}” to your inbox for clarification.`);
       continue;
     }
-    switch (it.type) {
+    switch (item.type) {
       case "thought": {
-        const links = (it.links || []).slice(0, cfg.maxLinks);
-        const name = vault.writeThought({
-          title: it.title, raw: it.raw, cleaned: it.cleaned,
-          tags: it.tags || [], links,
-        });
-        const linkStr = links.length
-          ? `, linked to ${links.map((l) => `[[${l.target}]]`).join(" ")}`
-          : "";
-        confirmations.push(`→ Thought filed as ${name}${linkStr}`);
+        const links = (item.links || []).slice(0, cfg.maxLinks);
+        vault.writeThought({ ...item, links });
+        const linked = links.length ? ` · ${links.length} link${links.length > 1 ? "s" : ""}` : "";
+        confirmations.push(`Saved “${short(item.title)}” to Thoughts${linked}.`);
         break;
       }
       case "task": {
-        const due = it.task?.due || null;
-        const res = addTask(vault, {
-          cleaned: it.cleaned,
-          due,
-          priority: it.task?.priority || "normal",
-          bucket: it.task?.bucket || null,
-        });
-        if (res.duplicate) {
-          confirmations.push(`→ Already on the list ("${trunc(res.existing)}"), skipped duplicate.`);
-          break;
+        try {
+          confirmations.push(await fileTask(item, { vault, calendar, ask }));
+        } catch (error) {
+          if (!(error instanceof RangeError)) throw error;
+          vault.appendInbox("Task needs review", item.raw);
+          confirmations.push("Saved this task to your inbox. Check its title and due date.");
         }
-        // Hard deadlines also get an all-day calendar entry (best-effort).
-        let deadlineNote = "";
-        if (due && calendar) {
-          try {
-            await calendar.create({ title: `Due: ${it.cleaned}`, date: due, time: null });
-            vault.appendCalendarMirror(`- ${due} (all day) — Due: ${it.cleaned}`);
-            deadlineNote = ", deadline on calendar";
-          } catch {
-            deadlineNote = " (calendar unavailable, deadline not synced)";
-          }
-        }
-        const bucketNames = { top5: "Top 5", week: "This week", later: "Later", waiting: "Waiting" };
-        confirmations.push(
-          `→ Task ranked into ${bucketNames[res.bucket]}${due ? ` (due ${due})` : ""}${deadlineNote}: "${trunc(it.cleaned)}"`
-        );
         break;
       }
       case "note": {
-        const topic = vault.appendTopicNote({ topic: it.topic || "general", cleaned: it.cleaned });
-        confirmations.push(`→ Note merged into [[${topic}]]`);
+        const topic = item.topic || "General";
+        vault.appendTopicNote({ topic, cleaned: item.cleaned });
+        confirmations.push(`Added a note to “${short(topic.replace(/[-_]/g, " "))}”.`);
         break;
       }
-      case "event": {
-        const ev = it.event || {};
-        if (!calendar) {
-          vault.appendInbox("EVENT (calendar not configured)", it.raw);
-          confirmations.push(`→ Event parked in inbox (set up Google Calendar: docs/gcal-setup.md)`);
-          break;
-        }
-        // Guardrail #1: required fields or nothing. Clarification should have
-        // filled these; if not, park it — never guess a date or time.
-        if (!ev.date || !ev.time) {
-          vault.appendInbox("EVENT-INCOMPLETE", it.raw);
-          confirmations.push(`→ Event missing date/time even after asking, parked in inbox: "${trunc(it.raw)}"`);
-          break;
-        }
-        const durationMin = ev.durationMin || 60;
-        const assumedDuration = !ev.durationMin;
-        const start = new Date(`${ev.date}T${ev.time}:00`);
-        const end = new Date(start.getTime() + durationMin * 60_000);
-        const title = it.title || it.cleaned;
-        try {
-          const overlaps = await calendar.conflicts(start, end);
-          if (overlaps.length > 0) {
-            const a = await io.ask(`That overlaps "${overlaps[0]}". Book anyway? (y/n)`);
-            if (!/^\s*y/i.test(a)) {
-              vault.appendInbox("EVENT-SKIPPED (conflict)", it.raw);
-              confirmations.push(`→ Not booked (conflict), parked in inbox: "${trunc(it.raw)}"`);
-              break;
-            }
-          }
-          await calendar.create({
-            title, date: ev.date, time: ev.time, durationMin,
-            location: ev.location || null, attendees: ev.attendees || [],
-          });
-          vault.appendCalendarMirror(`- ${ev.date} ${ev.time} — ${title}`);
-          confirmations.push(
-            `→ Event booked ${ev.date} ${ev.time}: "${trunc(title)}"${assumedDuration ? " (assumed 1h, say if wrong)" : ""}`
-          );
-        } catch (e) {
-          // Calendar failure must never sink the message: park it, keep going.
-          vault.appendInbox(`EVENT (calendar error)`, `${it.raw} → ${ev.date} ${ev.time}`);
-          confirmations.push(
-            `→ Calendar unavailable (${trunc(e.message, 60)}). Event parked in inbox: "${trunc(title)}"`
-          );
-        }
+      case "event":
+        confirmations.push(await fileEvent(item, { vault, calendar, ask }));
         break;
-      }
-      case "correction": {
-        // Guardrail #6: corrections are law. Logged now, generalized into a
-        // permanent rule by the `review` command.
-        logCorrection(vault, it.cleaned || it.raw);
-        confirmations.push(
-          `→ Correction noted, becomes a rule at the next review. ("undo" reverts the last filing if needed.)`
-        );
+      case "correction":
+        logCorrection(vault, item.cleaned || item.raw);
+        confirmations.push("Saved your correction for the next review.");
         break;
-      }
-      default: {
-        vault.appendInbox("UNKNOWN", it.raw);
-        confirmations.push(`→ Unknown type, parked in inbox: "${trunc(it.raw)}"`);
-      }
+      default:
+        vault.appendInbox("Needs review", item.raw);
+        confirmations.push("Saved an unrecognized item to your inbox.");
     }
   }
 
-  // Git commit = the undo unit (guardrail #5).
-  const summary = summarize(result.items || []);
-  vault.commit(`synapse: ${summary}`);
-
-  // 7. Confirm.
-  for (const line of confirmations) io.say(line);
-  return confirmations;
-}
-
-function summarize(items) {
   const counts = {};
-  for (const it of items) counts[it.type] = (counts[it.type] || 0) + 1;
-  const parts = Object.entries(counts).map(([t, n]) => `${n} ${t}${n > 1 ? "s" : ""}`);
-  return parts.length ? `filed ${parts.join(", ")}` : "no-op";
+  for (const item of items) counts[item.type] = (counts[item.type] || 0) + 1;
+  const summary = Object.entries(counts).map(([type, n]) => `${n} ${type}${n > 1 ? "s" : ""}`);
+  return finish(`filed ${summary.join(", ")}`, confirmations);
 }
 
-function trunc(s, n = 50) {
-  return s.length > n ? s.slice(0, n - 1) + "…" : s;
+function needsAnswer(item, cfg) {
+  return item.question || item.type === "unclear" || !Number.isFinite(item.confidence) ||
+    item.confidence < (cfg.confidenceThreshold ?? 0.8);
+}
+
+function short(value) {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > 70 ? text.slice(0, 69) + "…" : text;
+}
+
+async function confirm(ask, question) {
+  const answer = await ask(`${question} (y/n)`);
+  return /^(?:yes|y)$/i.test(answer?.trim() || "");
+}
+
+async function fileTask(item, { vault, calendar, ask }) {
+  const { due = null, priority = "normal", bucket = null } = item.task || {};
+  const result = addTask(vault, { cleaned: item.cleaned, due, priority, bucket });
+  if (result.duplicate) return `“${short(result.existing)}” is already on your task list.`;
+
+  const label = result.bucket === "waiting" ? "Waiting" : "Tasks";
+  const saved = `Added “${short(item.cleaned)}” to ${label}${due ? `, due ${due}` : ""}.`;
+  // The local agenda is derived from open tasks. A live calendar entry is
+  // a separate external action that Git undo cannot retract.
+  if (!due || calendar.source !== "google") return saved;
+  const title = `Due: ${item.cleaned}`;
+  if (!await confirm(ask, `Also add “${title}” to Google Calendar on ${due} as an all-day event?`)) {
+    return saved;
+  }
+  try {
+    const result = await calendar.create({ title, date: due, time: null });
+    return `${saved} Added the deadline to Google Calendar.${result.warning ? " " + result.warning : ""}`;
+  } catch {
+    return `${saved} Couldn’t verify the deadline on Google Calendar.`;
+  }
+}
+
+async function fileEvent(item, { vault, calendar, ask }) {
+  const { date, time, durationMin, location, attendees = [] } = item.event || {};
+  const title = item.title?.trim();
+  const event = { title, date, time, durationMin: durationMin ?? 60, location, attendees };
+  const park = (label, reason) => {
+    // Keep clarified dates and times visible while preserving the original
+    // words as an editable capture for a later retry.
+    const when = date && time ? ` · ${date} ${time}` : "";
+    vault.appendInbox(label + when, item.raw);
+    return `${reason} Saved to your inbox.`;
+  };
+  if (!date || !time || !title) return park("Incomplete event", "This event needs more details.");
+
+  let interval;
+  let booking;
+  try {
+    interval = eventRange(event);
+  } catch {
+    return park("Invalid event time", "Check the event’s date, local time and duration.");
+  }
+  const google = calendar.source === "google";
+  try {
+    const conflicts = () => calendar.conflicts(interval.start, interval.end);
+    const overlaps = await (google ? vault.guard(conflicts) : conflicts());
+    if (google || overlaps.length) {
+      const conflict = overlaps.length ? `This overlaps “${short(overlaps[0])}”. ` : "";
+      const target = google ? "Google Calendar" : "your local agenda";
+      const place = location ? ` at ${location}` : "";
+      const guests = google && attendees.length ? ` Guests may be notified — ${attendees.join(", ")}.` : "";
+      const question = `${conflict}Add “${title}”${place} to ${target} on ${date} at ${time} for ${event.durationMin} min?${guests}`;
+      if (!await confirm(ask, question)) {
+        return park(overlaps.length ? "Calendar conflict" : "Booking declined", "Skipped the booking.");
+      }
+    }
+    booking = await calendar.create(event);
+  } catch {
+    return park("Calendar unavailable", "Couldn’t verify this booking. Check your calendar before retrying.");
+  }
+  const destination = google ? "Google Calendar" : "your local agenda";
+  const guests = !google && attendees.length ? " No invitations were sent." : "";
+  const warning = booking.warning ? " " + booking.warning : "";
+  return `Added “${short(title)}” to ${destination} for ${date} at ${time} (${event.durationMin} min).${guests}${warning}`;
 }

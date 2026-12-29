@@ -1,0 +1,15 @@
+# EAS reads this at the Git root. Keep desktop files and private vaults off the build service.
+*
+!/mobile
+!/mobile/app.json
+!/mobile/eas.json
+!/mobile/package.json
+!/mobile/package-lock.json
+!/mobile/tsconfig.json
+!/mobile/index.ts
+!/mobile/App.tsx
+!/mobile/assets
+!/mobile/assets/*.png
+!/mobile/src
+!/mobile/src/*.ts
+!/mobile/src/*.tsx

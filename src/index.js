@@ -4,7 +4,7 @@ import { stdin, stdout, argv, exit } from "node:process";
 import { loadConfig } from "./config.js";
 import { Vault } from "./vault.js";
 import { processMessage } from "./pipeline.js";
-import { GoogleCalendar, getCalendar } from "./gcal.js";
+import { GoogleCalendar, getCalendar, agendaData, asLine } from "./gcal.js";
 import { listRanked, cleanup } from "./tasks.js";
 import { review, briefing } from "./memory.js";
 
@@ -33,13 +33,10 @@ if (oneShot === "auth-gcal") {
   await new GoogleCalendar(cfg).authFlow();
   rl.close();
 } else if (oneShot === "agenda") {
-  const cal = getCalendar(cfg, vault);
-  if (!cal) {
-    console.log("Calendar not configured (docs/gcal-setup.md)");
-  } else {
-    const lines = await cal.agenda(7);
-    console.log(lines.length ? lines.join("\n") : "Next 7 days: nothing booked.");
-  }
+  const { events, error } = await agendaData(cfg, vault);
+  if (error) console.error(error);
+  if (events.length) console.log(events.map(asLine).join("\n"));
+  else if (!error) console.log("Next 7 days: nothing booked.");
   rl.close();
 } else if (oneShot === "brief") {
   console.log(await briefing(vault, cfg, getCalendar(cfg, vault)));
@@ -57,6 +54,7 @@ if (oneShot === "auth-gcal") {
   console.log(lines.length ? "score  task\n" + lines.join("\n") : "No open tasks.");
   rl.close();
 } else if (oneShot === "cleanup") {
+  vault.checkpoint();
   const { archived, stale } = cleanup(vault);
   vault.commit("synapse: cleanup (archive done, re-rank)");
   console.log(`✓ Archived ${archived} done task${archived === 1 ? "" : "s"}, re-ranked the rest.`);
@@ -86,7 +84,7 @@ if (oneShot === "auth-gcal") {
     try {
       await processMessage(msg, { vault, cfg, io });
     } catch (e) {
-      console.error(`⚠ ${e.message} — your words are safe in archive/capture.log`);
+      console.error(`⚠ ${e.message} — check archive/capture.log before retrying.`);
     }
   }
   rl.close();

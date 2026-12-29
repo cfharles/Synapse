@@ -1,14 +1,25 @@
 {
   "name": "synapse",
   "version": "0.1.0",
-  "description": "Obsidian minus the manual labor. Dump messy thoughts; an AI librarian files them clean.",
+  "description": "Capture thoughts, tasks and events in a local Markdown vault, with optional GPT filing.",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=18" },
-  "bin": { "synapse": "src/index.js" },
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "synapse": "src/index.js"
+  },
   "scripts": {
     "start": "node src/index.js",
     "ui": "node src/server.js",
-    "init": "node src/init.js"
+    "init": "node src/init.js",
+    "demo": "node src/demo.js",
+    "test": "node --test test/*.test.js",
+    "test:ui": "node scripts/browser-check.cjs",
+    "gateway": "node src/mobileGateway.js",
+    "phone": "npm --prefix mobile start",
+    "test:phone": "npm --prefix mobile run check && npm --prefix mobile test",
+    "test:preview": "npm --prefix mobile run preview:build && node scripts/phone-check.cjs"
   }
 }

@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Synapse",
+    "slug": "synapse-pocket",
+    "version": "1.0.0",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "android", "web"],
+    "ios": {
+      "bundleIdentifier": "com.cfharles.synapse",
+      "supportsTablet": false,
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false },
+        "NSLocalNetworkUsageDescription": "Connect to the Synapse gateway you choose on your network to verify access and send captures you approve for GPT filing.",
+        "NSContactsUsageDescription": "On older iPhones, the calendar editor may use Contacts to show attendees’ names and photos when you add an event.",
+        "NSCalendarsFullAccessUsageDescription": "Show appointments alongside your Synapse plans. Calendar details stay on your device."
+      }
+    },
+    "android": {
+      "package": "com.cfharles.synapse",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "plugins": [
+      ["expo-splash-screen", {
+        "image": "./assets/mark.png", "imageWidth": 88, "backgroundColor": "#f6f7fc",
+        "dark": {"image": "./assets/mark-light.png", "backgroundColor": "#121722"}
+      }],
+      ["expo-calendar", {
+        "calendarPermission": "Show appointments alongside your Synapse plans. Calendar details stay on your device.",
+        "remindersPermission": false
+      }],
+      ["expo-notifications", {"enableRemoteNotifications": false}],
+      ["expo-secure-store", {"faceIDPermission": false}],
+      "expo-sqlite"
+    ]
+  }
+}

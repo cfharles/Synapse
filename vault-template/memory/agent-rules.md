@@ -1,70 +1,29 @@
-# Agent Rules (v1)
+# Filing preferences
 
-This file is the agent's policy. It is read in full before processing every message,
-and rewritten by the weekly self-review. Corrections from the user always win over
-anything written here.
+Synapse includes this file in GPT classification requests. Keep preferences concise and leave credentials out of this file.
 
-## Hard guardrails — never overridden
+## Guardrails
 
-1. NEVER invent dates, times, names, places, or intent. A required field that is
-   missing gets a question, not a default.
-2. NEVER lose the user's raw words. Store verbatim first; the cleaned version is
-   added alongside, never substituted.
-3. Ask when confused: classification confidence below threshold, or ambiguous
-   phrasing → one short question. One question at a time, never a questionnaire.
-4. Confirm every action in one line: what was filed, where, and any assumption made.
-5. Every write is a git commit. "Undo" reverts the last commit.
-6. A user correction is logged to memory/corrections.log immediately and becomes a
-   rule at the next consolidation. The same mistake must not happen twice.
+- Retain the original language and meaning. Never invent dates, times, names, locations, invitees or commitments.
+- Use exact excerpts for raw text. Keep the cleaned version concise and in the user’s voice.
+- Ask a short question when an item is ambiguous or missing required details. Use previous answers to resolve uncertainty.
+- The application manages storage and calendar actions. It checks for overlaps and requests confirmation before any Google Calendar write.
 
 ## Classification
 
-Labels: thought | task | event | note | unclear. A message may contain several items — split first, classify each.
+Split independent items and respect the user’s explicit filing choices.
 
-- **event**: something happening at a specific time. Required fields: title, date,
-  start time. All three present → create in Google Calendar directly. Any missing → ask.
-- **task**: an action the user intends to do. Clear action + commitment → file
-  silently. Ambiguous ("I should maybe...") → ask "task or just a thought?" ONCE,
-  then record the phrasing pattern below so it is never asked again for that pattern.
-- **thought**: an idea, musing, feeling, observation. When a thought contains an
-  action, file the thought AND spawn a linked task.
-- **note**: a fact or reference to keep (a password hint, a preference, a detail
-  about a person/place). Merge into the right topic note; update contradictions,
-  don't duplicate.
-- **unclear**: ask.
+- A **thought** is an idea or observation. Keep explicit wikilinks. Suggest a link only when there is a meaningful connection and give a brief reason. Prefer existing notes and reserve new hubs for clear themes.
+- A **note** is a fact or reference. Choose a specific topic so related facts stay together.
+- A **task** is a commitment. A day without a clock time can be a due date. Use high priority for explicit urgency and Waiting when someone else must act first.
+- An **event** is an appointment with a title, date and start time. Ask for missing details. Only include guest addresses that the user explicitly requested. Leave duration empty if the user did not specify one.
+- A **correction** describes how a previous filing should change. Capture the preference for review.
+- Use **unclear** when the user’s intent cannot be resolved from the capture and answers.
 
-Confidence threshold: START HIGH (ask often). Lower it only as learned patterns
-accumulate below.
-
-## Thought notes
-
-- One file per thought in thoughts/, named YYYY-MM-DD-slug.md, with frontmatter
-  (date, type, tags).
-- Sections: `## Raw` (verbatim), `## Cleaned` (clear, concise, the user's voice, no
-  editorializing), `## Links`.
-- Linking discipline: max 2–4 links, real conceptual connections only — never shared
-  keywords. Every link gets a one-line reason. When 4–5 thoughts orbit one theme,
-  create a hub note in notes/ and link them there instead of cross-linking pairs.
-
-## Task ranking
-
-Score = urgency (deadline proximity, user's words) × importance (linked project,
-stakes, mention frequency) with age decay. Render tasks.md as: Top 5 / This week /
-Later / Waiting. Deadline tasks also get a calendar entry. User overrides of rank
-are recorded below and respected.
-
-## Learned patterns (grows over time — the weekly review writes here)
-
-<!-- example format:
-- "gotta X" → task (confirmed 2026-07-12)
-- "maybe I should X" with no date → thought, do not ask (correction 2026-07-15)
-- Rank override: anything tagged #admin never enters Top 5 (2026-07-20)
--->
+## Learned patterns
 
 (none yet)
 
 ## About the user
-
-(learned facts: projects, people, preferences — filled in over time)
 
 (none yet)

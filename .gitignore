@@ -12,3 +12,17 @@ token*.json
 .DS_Store
 .obsidian/workspace*
 node_modules/
+
+# Local phone development, credentials and build outputs
+mobile/.expo/
+mobile/dist/
+mobile/ios/
+mobile/android/
+mobile/web-build/
+mobile/.env*
+mobile/*.ipa
+mobile/*.mobileprovision
+mobile/*.p12
+mobile/*.p8
+mobile/*.jks
+mobile/credentials.json

@@ -1,102 +1,96 @@
-# Synapse 🧠
+# Synapse
 
-**Obsidian minus the manual labor.** You dump messy thoughts into one box. An AI librarian writes the clean note, earns the links, ranks your tasks, and books your calendar. When it's unsure, it asks instead of guessing.
+Write a thought, a task and an appointment in one place. Synapse keeps your original words, asks when details are missing and lets you review what gets saved.
 
-## How it works
+## On your phone
 
-Every message goes through one pipeline:
+[Try the iPhone and Android app](mobile/README.md) with Expo Go. On a Mac, double-click **Start Synapse on Phone.command** and scan the QR code. You can try the sample library without connecting anything. The mobile app uses local storage and exports Markdown. It has a separate library from the desktop vault.
 
-```
-capture (verbatim, never lost)
-  → split (one message may contain several items)
-  → classify (thought | task | event | note | unclear)
-  → clarify (missing info or low confidence: ask, never guess)
-  → clean (LLM rewrite, raw always preserved)
-  → route (vault / calendar / task list)
-  → confirm (one line: what went where)
-```
+<p>
+  <img src="docs/phone-welcome.png" width="30%" alt="Synapse mobile welcome screen">
+  <img src="docs/phone-today.png" width="30%" alt="Today in the mobile app">
+  <img src="docs/phone-dark.png" width="30%" alt="Mobile workspace in dark mode">
+</p>
 
-What each type becomes:
+Calendar access, a 9 AM local reminder and [GPT filing](docs/mobile-gateway.md) are optional. The OpenAI API key belongs on your private server. See the [app review prompts](docs/mobile-review-prompts.md) and [verification record](docs/mobile-verification.md) before considering distribution.
 
-| You say | It becomes |
-|---|---|
-| "mayb the memory part is the real product??" | A thought note: your raw words + a cleaned version + max 4 *earned* `[[wikilinks]]`. The graph builds itself. |
-| "gotta email marc by friday, urgent" | A ranked task (urgency + importance + age), deadline synced to your calendar. |
-| "dinner with lea thursday 8pm" | A Google Calendar event, conflict-checked. "dinner thursday" gets asked "What time?" instead of a made-up default. |
-| "remember: coworking wifi is FIBRE123" | A fact merged into the right topic note. |
+## On your computer
 
-## Hard guardrails
+The desktop app files each item in a local Markdown vault. Open the same files in Obsidian or any text editor.
 
-1. Never invent dates, times, names, or intent: ask.
-2. Never lose your raw words. Cleaned versions are added, not substituted.
-3. Confirm every action in one line.
-4. Everything is git-versioned, so `undo` always works.
-5. Corrections are law: fix it once, it learns the pattern.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/today-dark.png">
+  <img src="docs/today.png" alt="Synapse Today with a fictional workspace, ranked tasks, agenda, recent thoughts and knowledge graph">
+</picture>
 
-## Quickstart
+### Try the desktop demo
 
-Requires Node 18+ and git. Zero npm dependencies.
+Install Node.js 18 or newer and Git. The desktop app has no runtime packages to install. From the project directory, run the demo.
 
-```bash
-git clone <this repo> && cd Synapse
-npm run init                 # creates ./my-vault from the template (private git repo)
-cp .env.example .env         # add your ANTHROPIC_API_KEY (.env is loaded automatically)
-npm run ui                   # → http://127.0.0.1:8377
+```sh
+npm run demo
 ```
 
-Point Obsidian at `my-vault/` to watch the graph grow. Google Calendar setup (optional, 5 min): `docs/gcal-setup.md`.
+Open [the demo](http://127.0.0.1:8378). It starts a temporary workspace with fictional data, local filing rules and a test calendar. It skips your personal vault and credentials. Stop it with Ctrl+C to discard the demo vault.
 
-## Commands
+Try pasting all three lines into **Today** and pressing Enter.
 
-| Command | What it does |
-|---|---|
-| `npm run ui` | **The app**: chat box + Thoughts / Graph / Tasks / Agenda at http://127.0.0.1:8377 |
-| `npm start` | Same pipeline in the terminal |
-| `node src/index.js "any messy text"` | One-shot filing |
-| `node src/index.js tasks` | Ranked task list with scores |
-| `node src/index.js agenda` | Next 7 days from Google Calendar |
-| `node src/index.js brief` | Morning briefing: agenda + top tasks + what's on your mind |
-| `node src/index.js review` | Self-review: turn your corrections into permanent rules |
-| `node src/index.js cleanup` | Archive done tasks, re-rank, surface stale ones |
-| `node src/index.js undo` | Revert the last filing (git revert) |
-| `node src/index.js auth-gcal` | One-time Google Calendar authorization |
-
-To correct the agent, just tell it: "no, the rust thing was a thought not a task". It logs the correction, and `review` generalizes it into a rule in `memory/agent-rules.md` so the mistake never repeats. Automate the routines with cron:
-
-```cron
-0 8 * * 1-5  cd ~/Synapse && node src/index.js brief      # weekday mornings
-0 18 * * 0   cd ~/Synapse && node src/index.js cleanup && node src/index.js review   # sunday evening
+```text
+Thought: A short walk before writing makes the first paragraph easier. #habits [[daily-rituals]]
+Task: Send the workshop outline by tomorrow
+Event: Dinner with Jules on Friday
 ```
 
-Offline / no API key: prefix any command with `SYNAPSE_MOCK=1`.
+Synapse asks what time to schedule dinner. Answer with a time such as `7pm`, then check the receipt. Open the thought, follow the link or pin it in the sidebar. **Undo** reverts the latest eligible local change.
 
-## Repo map
+## Set up your own workspace
 
-```
-src/
-├── index.js      CLI entry: interactive loop + commands
-├── pipeline.js   the 7-step pipeline (the brain's spine)
-├── llm.js        one Claude call: split + classify + clean + link
-├── tasks.js      ranking engine: score, resort, cleanup, decay
-├── memory.js     the learning loop: corrections → review → new rules; briefing
-├── server.js     localhost web server for the UI (same pipeline as the CLI)
-├── gcal.js       Google Calendar: OAuth, booking, conflicts, agenda
-├── vault.js      all vault file I/O + git (commit per action, undo)
-├── config.js     defaults + synapse.config.json overrides
-└── init.js       copies vault-template → your private vault
-prompts/          reference system prompt (the agent's constitution)
-vault-template/   empty vault skeleton with example notes
-docs/             plan.md · architecture.md · gcal-setup.md
+```sh
+npm run init
+npm run ui
 ```
 
-Your personal vault is a **private copy** of `vault-template/` (default `./my-vault`, gitignored). Never commit it here.
+Open [Synapse](http://127.0.0.1:8377). The default vault is `./my-vault`, a private Git repository ignored by this project. To choose another location, set `SYNAPSE_VAULT` to an empty directory or an existing Synapse vault in your project’s `.env` before initialization. Keep personal files out of the public app repository. Existing vaults keep their own rules and history.
 
-## Status
+- **Today** combines quick capture, priority tasks, a daily brief, appointments and recent thoughts. Choose a type to override auto-sort. Without a key, local rules work best with one item per line and the prefixes above or `Note:`.
+- **Tasks** lets you edit titles, dates, priority and waiting status. Check a task to archive it or restore it under Completed.
+- **Calendar** shows today and the next six days. Local deadlines follow task changes. With [Google Calendar](docs/gcal-setup.md) connected, review each proposed booking before sending it. Manage confirmed Google changes separately, including cancellations.
+- **Library** brings together ideas, original captures, tags and topic notes. Explore the graph by dragging, zooming and selecting a node.
+- **Inbox** holds unresolved captures and failed classifications. Edit and capture an item again, then mark the original resolved.
+- **Workspace settings** controls your display name and appearance. These preferences and pinned note names are stored in the current browser.
 
-Phases: 0 skeleton ✅ · 1 thought pipeline ✅ · 2 calendar ✅ · 3 task ranking ✅ · 4 web UI ✅ · 5 memory loop ✅ · 6 packaging. See `docs/plan.md` for the full design.
+Press **N** to capture, **Shift+Enter** for a new line and **⌘ K** or **Ctrl K** to search. **Escape** closes a dialog.
 
-The UI binds to 127.0.0.1 only. Do not expose it to a network without adding auth first.
+## Enable GPT filing
 
-## License
+Create a private `.env` in the project root if needed. If you already have one, keep your vault and calendar settings and add the following lines. Replace the placeholder with your own [OpenAI API key](https://platform.openai.com/api-keys).
 
-MIT
+```dotenv
+OPENAI_API_KEY=your_key_here
+OPENAI_MODEL=gpt-6.3-astra
+```
+
+Restart `npm run ui` and check **Workspace settings**. The app reads the key on the server. An old Anthropic key is ignored. You can select a different GPT model that supports the [Responses API and Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs). Model access depends on your API project.
+
+GPT receives your capture, clarification answers, vault rules and the note index for linking. The optional CLI review also sends your correction log and recurring themes. Synapse requests `store: false`. API calls can incur charges. Leave the key blank for local mode. If an API request fails, check Inbox before retrying.
+
+Keep the app on loopback. It has no user authentication. The vault contains original text and Git history, which can retain reverted material. Keep keys, tokens and sensitive data out of captures and screenshots.
+
+## Terminal and development
+
+| Command | Use |
+| --- | --- |
+| `npm start` | Interactive capture |
+| `node src/index.js "Task: Order prints by Friday"` | File one message |
+| `node src/index.js tasks` | See the ranked list |
+| `node src/index.js agenda` | Check the next seven days |
+| `node src/index.js brief` | Read today’s brief |
+| `node src/index.js review` | Update learned rules from corrections |
+| `node src/index.js cleanup` | Archive checked tasks and review stale ones |
+| `node src/index.js undo` | Revert the latest eligible vault change |
+| `npm test` | Run isolated Node tests, including HTTP and CLI workflows |
+| `npm run test:ui` | Run the optional browser checks with Playwright and Chrome |
+
+For browser checks, install Playwright locally with `npm install --no-save --package-lock=false playwright` and use an installed Google Chrome. The suite starts its own disposable demo. Run `npm run test:ui -- --screenshots` to refresh the light and dark screenshots in this README.
+
+See [architecture and data boundaries](docs/architecture.md) and [product direction](docs/plan.md). The application is [MIT licensed](LICENSE). The bundled line icons are from [Lucide](ui/LICENSE-lucide).
